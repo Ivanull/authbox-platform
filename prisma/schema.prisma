@@ -1,0 +1,212 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum TenantPlan {
+  FREE
+  STARTER
+  BUSINESS
+  ENTERPRISE
+}
+
+enum UserRole {
+  OWNER
+  ADMIN
+  VIEWER
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum VerificationChannel {
+  SMS
+  EMAIL
+  WHATSAPP
+  TOTP
+}
+
+enum VerificationStatus {
+  PENDING
+  SENT
+  DELIVERED
+  VERIFIED
+  EXPIRED
+  FAILED
+  LOCKED
+}
+
+enum ApiClientStatus {
+  ACTIVE
+  REVOKED
+}
+
+model Tenant {
+  id        String       @id @default(cuid())
+  name      String
+  slug      String       @unique
+  plan      TenantPlan   @default(FREE)
+  status    TenantStatus @default(ACTIVE)
+  settings  Json         @default("{}")
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  users         User[]
+  apiClients    ApiClient[]
+  verifications Verification[]
+  auditLogs     AuditLog[]
+  totpAccounts  TotpAccount[]
+
+  @@index([slug])
+  @@index([status])
+}
+
+model User {
+  id            String     @id @default(cuid())
+  tenantId      String
+  email         String
+  passwordHash  String
+  role          UserRole   @default(ADMIN)
+  status        UserStatus @default(ACTIVE)
+  emailVerified Boolean    @default(false)
+  lastLoginAt   DateTime?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  refreshTokens RefreshToken[]
+  totpAccounts  TotpAccount[]
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@index([email])
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  family    String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([family])
+  @@index([expiresAt])
+}
+
+model ApiClient {
+  id            String          @id @default(cuid())
+  tenantId      String
+  name          String
+  clientId      String          @unique
+  secretHash    String
+  scopes        String[]        @default(["verify"])
+  rateLimitTier Int             @default(100)
+  status        ApiClientStatus @default(ACTIVE)
+  lastUsedAt    DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  verifications Verification[]
+
+  @@index([tenantId])
+  @@index([clientId])
+}
+
+model Verification {
+  id             String              @id @default(cuid())
+  tenantId       String
+  apiClientId    String?
+  channel        VerificationChannel
+  destination    String
+  otpHash        String
+  status         VerificationStatus  @default(PENDING)
+  attempts       Int                 @default(0)
+  maxAttempts    Int                 @default(5)
+  expiresAt      DateTime
+  idempotencyKey String?
+  metadata       Json?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id])
+  apiClient ApiClient? @relation(fields: [apiClientId], references: [id])
+  events    VerificationEvent[]
+
+  @@index([tenantId, createdAt])
+  @@index([destination, channel, tenantId])
+  @@index([idempotencyKey, tenantId])
+  @@index([status, expiresAt])
+}
+
+model VerificationEvent {
+  id             String   @id @default(cuid())
+  verificationId String
+  event          String
+  metadata       Json?
+  createdAt      DateTime @default(now())
+
+  verification Verification @relation(fields: [verificationId], references: [id])
+
+  @@index([verificationId])
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  tenantId     String
+  userId       String?
+  action       String
+  objectType   String
+  objectId     String?
+  diff         Json?
+  ipAddress    String?
+  userAgent    String?
+  requestId    String?
+  success      Boolean  @default(true)
+  errorMessage String?
+  createdAt    DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, createdAt])
+  @@index([action])
+  @@index([objectType, objectId])
+}
+
+model TotpAccount {
+  id        String   @id @default(cuid())
+  userId    String
+  tenantId  String
+  issuer    String
+  label     String
+  secretEnc String   // AES-256-GCM encrypted TOTP secret
+  algorithm String   @default("SHA1")
+  digits    Int      @default(6)
+  period    Int      @default(30)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id])
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([userId])
+  @@index([tenantId, userId])
+}
